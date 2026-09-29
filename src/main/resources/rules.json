@@ -1,0 +1,98 @@
+{
+  "version": "1.0",
+  "author": "Peter Zhang",
+  "date": "2026-04-25",
+  "description": "AIscanner code inspection rule set (aligned with SonarQube rule keys)",
+  "rules": [
+    {
+      "id": "R1",
+      "sonarKey": "java:S2095",
+      "name": "Resource Leak (Unclosed Resources)",
+      "severity": "BLOCKER",
+      "description": "Database connections (Connection), file streams (InputStream/OutputStream), or Socket resources are not explicitly closed after use.",
+      "risk": "In production this easily exhausts connection pools or leaks handles, causing application deadlocks or crashes.",
+      "detection": "A Closeable-typed variable (InputStream/OutputStream/Connection/Socket etc.) is declared inside a method and close() is never invoked on it within that method. try-with-resources form does not trigger."
+    },
+    {
+      "id": "R2",
+      "sonarKey": "java:S2259",
+      "name": "Null Pointer Dereference",
+      "severity": "BLOCKER",
+      "description": "Static data-flow analysis finds that an object pointer may be null, yet the code invokes methods or accesses properties on it directly.",
+      "risk": "Triggers a runtime NullPointerException (NPE), interrupting core business flows.",
+      "detection": "A variable is explicitly assigned null and then has a method invoked on it within the same method (simple data-flow analysis)."
+    },
+    {
+      "id": "R3",
+      "sonarKey": "java:S2077",
+      "name": "SQL Injection",
+      "severity": "BLOCKER",
+      "description": "Prepared statements are not used; SQL queries are built by direct string concatenation.",
+      "risk": "Attackers can bypass authentication, dump databases, or execute arbitrary high-risk database operations via malicious input.",
+      "detection": "An SQL keyword (SELECT/INSERT/UPDATE/DELETE) appears inside a string concatenation expression (+ operator with a non-literal operand), or a concatenated string is passed to executeQuery/executeUpdate."
+    },
+    {
+      "id": "R4",
+      "sonarKey": "java:S2068",
+      "name": "Hardcoded Credentials",
+      "severity": "BLOCKER",
+      "description": "API keys, database passwords, private keys, or tokens are written directly in source code as plaintext.",
+      "risk": "Once source code leaks (e.g. accidentally committed to a public repository), infrastructure or core data is directly exposed.",
+      "detection": "A variable or field name matches a sensitive word (password/passwd/pwd/secret/token/apikey/api_key/accesskey/privatekey/credential) and is assigned a non-empty string literal."
+    },
+    {
+      "id": "R5",
+      "sonarKey": "java:S108",
+      "name": "Empty Catch Block (Ignored Exception)",
+      "severity": "CRITICAL",
+      "description": "A try-catch block catches Exception or Throwable but the catch body contains no logging or rethrow logic.",
+      "risk": "Masks critical production errors, letting the system run in a zombie state that is extremely hard to diagnose.",
+      "detection": "The catch block body is empty (no statements, comments, logging, or throw)."
+    },
+    {
+      "id": "R6",
+      "sonarKey": "java:S5135",
+      "name": "Unsafe Deserialization",
+      "severity": "BLOCKER",
+      "description": "Externally controlled data streams are deserialized without type whitelist validation or security filtering.",
+      "risk": "Easily exploited into gadget chains, directly causing remote code execution (RCE).",
+      "detection": "Calls to ObjectInputStream.readObject(), Fastjson parseObject/parseArray without safe mode, or XMLDecoder.readObject()."
+    },
+    {
+      "id": "R7",
+      "sonarKey": "java:S2245",
+      "name": "Weak Cryptographic Algorithms & Insecure Randomness",
+      "severity": "CRITICAL",
+      "description": "Uses broken hash/encryption algorithms (MD5, SHA-1, DES), or non-cryptographic generators (java.util.Random) in security-sensitive scenarios.",
+      "risk": "Keys/hashes can be brute-forced or collided, leading to session hijacking or data tampering.",
+      "detection": "Cipher.getInstance with MD5/SHA-1/DES/ECB, or usage of new Random() / Math.random() (MessageDigest.getInstance with MD5/SHA-1 also triggers)."
+    },
+    {
+      "id": "R8",
+      "sonarKey": "java:S2083",
+      "name": "Path Traversal",
+      "severity": "BLOCKER",
+      "description": "User-controllable input is used unfiltered to build file system paths (e.g. ../ sequences are not normalized away).",
+      "risk": "Attackers can traverse directories to read sensitive system files (/etc/passwd, config files) or write malicious files.",
+      "detection": "new File(...) / Paths.get(...) arguments contain string concatenation (+ operator with a non-literal operand) sourced from method parameters or external input variables."
+    },
+    {
+      "id": "R9",
+      "sonarKey": "java:S2885",
+      "name": "Thread-unsafe Object Sharing (Thread Safety Issues)",
+      "severity": "CRITICAL",
+      "description": "Non-thread-safe classes (e.g. SimpleDateFormat) are declared as member variables of singleton objects or Spring beans and shared across threads.",
+      "risk": "Under high concurrency this causes cross-contamination of data, abnormal results, or thread deadlocks that are hard to reproduce and diagnose.",
+      "detection": "The class is a @Component/@Service/@Controller/@Repository bean or a singleton (static instance), and declares a non-final instance field of a non-thread-safe type (SimpleDateFormat/Calendar/HashMap/ArrayList etc.)."
+    },
+    {
+      "id": "R10",
+      "sonarKey": "java:S5144",
+      "name": "Server-Side Request Forgery (SSRF)",
+      "severity": "BLOCKER",
+      "description": "The application issues HTTP/RPC requests to URLs built from user input without restricting internal IP/domains or applying a whitelist.",
+      "risk": "Attackers use the trusted server to bypass firewalls, probe internal topology, access metadata services, or attack internal microservices.",
+      "detection": "new URL(concatenated expression).openConnection/openStream, or the URL/HttpClient target comes from method parameters with no whitelist validation call."
+    }
+  ]
+}

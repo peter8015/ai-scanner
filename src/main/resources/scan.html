@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<!--
+  AIscanner - Java source code scanner
+  @author Peter Zhang
+  @date   April 25, 2026
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AIscanner - Java Project Scanner</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #0f172a; color: #e2e8f0; min-height: 100vh; padding: 32px 16px;
+  }
+  .container { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 20px; color: #7dd3fc; }
+  .card {
+    background: #1e293b; border: 1px solid #334155; border-radius: 10px;
+    padding: 20px; margin-bottom: 16px;
+  }
+  label { display: block; font-size: 13px; color: #94a3b8; margin-bottom: 6px; }
+  input[type=text] {
+    width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #475569;
+    background: #0f172a; color: #e2e8f0; font-size: 14px; outline: none;
+  }
+  input[type=text]:focus { border-color: #38bdf8; }
+  .row { display: flex; gap: 12px; margin-top: 12px; align-items: center; }
+  .threads { width: 120px; }
+  .path-row { display: flex; gap: 8px; }
+  .path-row input { flex: 1; }
+  button {
+    padding: 10px 22px; border-radius: 8px; border: none; cursor: pointer;
+    font-size: 14px; font-weight: 600; color: #082f49; background: #38bdf8;
+  }
+  button:disabled { opacity: .5; cursor: wait; }
+  button:hover { filter: brightness(1.1); }
+  .error-panel {
+    display: none; margin-top: 14px; border: 1px solid #7f1d1d; border-radius: 8px;
+    background: #450a0a; padding: 14px 16px;
+  }
+  .error-panel .title { color: #fca5a5; font-weight: 700; font-size: 14px; }
+  .error-panel .code {
+    display: inline-block; background: #7f1d1d; color: #fecaca; border-radius: 6px;
+    padding: 1px 8px; font-size: 12px; margin-left: 8px; font-family: monospace;
+  }
+  .error-panel .msg { color: #fecaca; font-size: 13px; margin-top: 8px; line-height: 1.7; word-break: break-all; }
+  .error-panel .cause { color: #f87171; font-size: 12px; margin-top: 6px; font-family: monospace; word-break: break-all; }
+  .warn-panel {
+    display: none; margin-top: 14px; border: 1px solid #92400e; border-radius: 8px;
+    background: #451a03; padding: 12px 16px;
+  }
+  .warn-panel .title { color: #fcd34d; font-weight: 700; font-size: 13px; }
+  .warn-panel .item { color: #fde68a; font-size: 12px; margin-top: 6px; font-family: monospace; word-break: break-all; line-height: 1.6; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; }
+  .stat {
+    flex: 1; min-width: 130px; background: #0f172a; border: 1px solid #334155;
+    border-radius: 8px; padding: 14px; text-align: center;
+  }
+  .stat .v { font-size: 24px; font-weight: 700; color: #7dd3fc; }
+  .stat .k { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+  .stat.speedup .v { color: #a7f3d0; }
+  h2 { font-size: 15px; color: #7dd3fc; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #334155; }
+  th { color: #94a3b8; font-weight: 600; }
+  .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px;
+    background: #334155; color: #cbd5e1; margin-right: 4px;
+  }
+  .badge.test { background: #7c2d12; color: #fed7aa; }
+  .badge.blocker { background: #7f1d1d; color: #fecaca; }
+  .badge.critical { background: #92400e; color: #fde68a; }
+  .issue-count-0 { color: #64748b; }
+  .issue-count-positive { color: #fca5a5; font-weight: 700; }
+  .rule-table td:first-child { white-space: nowrap; }
+  .issue-row td { vertical-align: top; }
+  .issue-msg { color: #cbd5e1; }
+  .issue-loc { color: #64748b; font-size: 12px; font-family: monospace; }
+  .deps { font-size: 13px; line-height: 1.9; }
+  .deps b { color: #7dd3fc; }
+  .empty { color: #64748b; font-size: 13px; }
+  .browse-btn { background: #475569; color: #e2e8f0; font-weight: 500; white-space: nowrap; }
+  .modal-mask {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6);
+    z-index: 100; align-items: center; justify-content: center;
+  }
+  .modal-mask.open { display: flex; }
+  .modal {
+    background: #1e293b; border: 1px solid #475569; border-radius: 12px;
+    width: min(640px, 92vw); max-height: 80vh; display: flex; flex-direction: column;
+  }
+  .modal header {
+    padding: 14px 18px; border-bottom: 1px solid #334155; display: flex;
+    justify-content: space-between; align-items: center;
+  }
+  .modal header b { color: #7dd3fc; font-size: 14px; }
+  .modal header .close { cursor: pointer; color: #94a3b8; font-size: 18px; background: none; border: none; padding: 0 6px; }
+  .modal .crumbs { padding: 10px 18px; font-size: 13px; color: #e2e8f0; word-break: break-all; }
+  .modal .crumbs button {
+    background: none; color: #7dd3fc; padding: 0; font-size: 13px; font-weight: 500;
+  }
+  .modal ul { list-style: none; overflow-y: auto; flex: 1; padding: 6px 10px; }
+  .modal li {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 9px 10px; border-radius: 8px; cursor: pointer; font-size: 13px;
+  }
+  .modal li:hover { background: #334155; }
+  .modal li .name { color: #e2e8f0; }
+  .modal li .meta { color: #64748b; font-size: 11px; white-space: nowrap; margin-left: 12px; }
+  .modal li.project .name { color: #a7f3d0; font-weight: 600; }
+  .modal footer {
+    padding: 12px 18px; border-top: 1px solid #334155; display: flex;
+    justify-content: space-between; align-items: center;
+  }
+  .modal footer .hint { color: #64748b; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🔍 AIscanner <span style="font-size:12px;color:#64748b">Java source scanning · Spoon AST + concurrency benchmark</span></h1>
+
+  <div class="card">
+    <label for="path">Scan path (project root; all .java files are scanned recursively)</label>
+    <div class="path-row">
+      <input type="text" id="path" placeholder="/Users/you/some/project"
+             value="/Users/haibingzhang/d/gitrepo/ai/springboot-ai-rag-tutorial">
+      <button class="browse-btn" onclick="openBrowser()">📁 Browse…</button>
+    </div>
+    <div class="row">
+      <div>
+        <label for="threads">Concurrency (0 = auto)</label>
+        <input type="text" id="threads" class="threads" value="0">
+      </div>
+      <button id="scanBtn" onclick="doScan()">Start Scan</button>
+      <span id="status" style="font-size:13px;color:#94a3b8"></span>
+    </div>
+    <div class="error-panel" id="errorPanel">
+      <div class="title">✖ Scan failed <span class="code" id="errorCode"></span></div>
+      <div class="msg" id="errorMessage"></div>
+      <div class="cause" id="errorCause"></div>
+    </div>
+  </div>
+
+  <div class="card" id="issueCard" style="display:none">
+    <h2>Code Issues (rule checks) <span id="issueBadge"></span></h2>
+    <div class="stats" id="severityStats" style="margin-bottom:14px"></div>
+    <h2 style="font-size:13px">Summary by Rule</h2>
+    <table>
+      <thead><tr><th>Rule</th><th>Sonar Key</th><th>Severity</th><th>Count</th><th>Potential Risk</th></tr></thead>
+      <tbody id="ruleSummaryRows"></tbody>
+    </table>
+    <h2 style="font-size:13px;margin-top:16px">Issue Details</h2>
+    <table>
+      <thead><tr><th>Severity</th><th>Rule</th><th>Location</th><th>Description</th></tr></thead>
+      <tbody id="issueRows"></tbody>
+    </table>
+  </div>
+
+  <div class="card" id="warnCard" style="display:none">
+    <div class="warn-panel" id="warnPanel" style="display:block;margin-top:0">
+      <div class="title">⚠ Some files were skipped (<span id="warnCount"></span>)</div>
+      <div id="warnItems"></div>
+    </div>
+  </div>
+
+  <div class="card" id="timingCard" style="display:none">
+    <h2>Scan Timings</h2>
+    <div class="stats">
+      <div class="stat"><div class="v" id="typeCount">-</div><div class="k">Types Parsed</div></div>
+      <div class="stat"><div class="v" id="seqMs">-</div><div class="k">Sequential (ms)</div></div>
+      <div class="stat"><div class="v" id="conMs">-</div><div class="k">Concurrent (ms)</div></div>
+      <div class="stat speedup"><div class="v" id="speedup">-</div><div class="k">Concurrency Speedup</div></div>
+      <div class="stat"><div class="v" id="threadsUsed">-</div><div class="k">Threads Used</div></div>
+      <div class="stat"><div class="v" id="totalMs">-</div><div class="k">Total Time (ms)</div></div>
+    </div>
+  </div>
+
+  <div class="card" id="layerCard" style="display:none">
+    <h2>File Classification (architecture layers)</h2>
+    <div id="layers" class="deps"></div>
+  </div>
+
+  <div class="card" id="typeCard" style="display:none">
+    <h2>Type List</h2>
+    <table>
+      <thead><tr><th>Type</th><th>Kind</th><th>Methods</th><th>Fields</th></tr></thead>
+      <tbody id="typeRows"></tbody>
+    </table>
+  </div>
+
+  <div class="card" id="depCard" style="display:none">
+    <h2>Internal Dependencies</h2>
+    <div id="deps" class="deps"></div>
+  </div>
+</div>
+
+<!-- Directory browser modal -->
+<div class="modal-mask" id="browseMask">
+  <div class="modal">
+    <header>
+      <b>Select Scan Directory</b>
+      <button class="close" onclick="closeBrowser()">✕</button>
+    </header>
+    <div class="crumbs" id="browseCrumbs"></div>
+    <ul id="browseList"></ul>
+    <footer>
+      <span class="hint">Click to enter a directory; double-click to select it as the scan path</span>
+      <button onclick="chooseCurrent()">Select Current Directory</button>
+    </footer>
+  </div>
+</div>
+
+<script>
+async function doScan() {
+  const btn = document.getElementById('scanBtn');
+  const status = document.getElementById('status');
+  const path = document.getElementById('path').value.trim();
+  const threads = document.getElementById('threads').value.trim() || '0';
+
+  hideError();
+  btn.disabled = true;
+  status.textContent = 'Scanning…';
+
+  try {
+    const resp = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'path=' + encodeURIComponent(path) + '&threads=' + encodeURIComponent(threads)
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      showError(data.error || { code: 'HTTP_' + resp.status, message: 'Request failed, HTTP status ' + resp.status });
+      return;
+    }
+    render(data);
+    status.textContent = 'Done';
+  } catch (e) {
+    showError({ code: 'NETWORK_ERROR', message: 'Cannot reach the server: ' + e.message + ' (is ScanServer running?)' });
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderIssues(d) {
+  const card = document.getElementById('issueCard');
+  const issues = d.issues || [];
+  const summary = d.ruleSummary || [];
+  if (!summary.length) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = 'block';
+
+  document.getElementById('issueBadge').innerHTML =
+    '<span class="badge ' + (issues.length > 0 ? 'blocker' : '') + '">' +
+    issues.length + ' issues · rule check ' + d.ruleMs + ' ms</span>';
+
+  // Severity stat cards
+  const sevCounts = {};
+  for (const s of summary) {
+    if (s.count > 0) sevCounts[s.severity] = (sevCounts[s.severity] || 0) + s.count;
+  }
+  document.getElementById('severityStats').innerHTML =
+    (Object.keys(sevCounts).length === 0
+      ? '<div class="stat" style="flex:1"><div class="v" style="color:#a7f3d0">0</div><div class="k">No rule issues found ✓</div></div>'
+      : Object.entries(sevCounts).map(([sev, n]) =>
+          '<div class="stat"><div class="v">' + n + '</div><div class="k">' + sev + '</div></div>').join(''));
+
+  // Per-rule summary (only rules with findings)
+  document.getElementById('ruleSummaryRows').innerHTML = summary.map(r => {
+    if (r.count === 0) return '';
+    return '<tr><td><b>' + esc(r.id) + '</b> ' + esc(r.name) + '</td>' +
+      '<td>' + esc(r.sonarKey) + '</td>' +
+      '<td><span class="badge ' + r.severity.toLowerCase() + '">' + r.severity + '</span></td>' +
+      '<td class="issue-count-positive">' + r.count + '</td>' +
+      '<td class="issue-msg">' + esc(r.risk) + '</td></tr>';
+  }).join('') || '<tr><td colspan="5" class="empty">No issues found ✓</td></tr>';
+
+  // Issue details
+  document.getElementById('issueRows').innerHTML = issues.map(i =>
+    '<tr class="issue-row"><td><span class="badge ' + (i.severity || '').toLowerCase() + '">' + i.severity + '</span></td>' +
+    '<td>' + esc(i.ruleId) + ' ' + esc(i.ruleName) + '<br><span class="issue-loc">' + esc(i.sonarKey) + '</span></td>' +
+    '<td class="issue-loc">' + esc(i.type.split('.').pop()) + (i.method ? '.' + esc(i.method) : '') + ':' + i.line + '</td>' +
+    '<td class="issue-msg">' + esc(i.message) + '</td></tr>').join('') ||
+    '<tr><td colspan="4" class="empty">No issues found ✓</td></tr>';
+}
+
+function renderWarnings(warnings) {
+  const card = document.getElementById('warnCard');
+  if (!warnings || warnings.length === 0) {
+    card.style.display = 'none';
+    return;
+  }
+  document.getElementById('warnCount').textContent = warnings.length + ' file(s)';
+  document.getElementById('warnItems').innerHTML =
+    warnings.map(w => '<div class="item">' + esc(w) + '</div>').join('');
+  card.style.display = 'block';
+}
+
+function showError(err) {
+  document.getElementById('errorCode').textContent = err.code || 'UNKNOWN';
+  document.getElementById('errorMessage').textContent = err.message || err.label || String(err);
+  const causeEl = document.getElementById('errorCause');
+  if (err.causeType) {
+    causeEl.textContent = 'Underlying exception: ' + err.causeType + (err.causeMessage ? ' — ' + err.causeMessage : '');
+  } else {
+    causeEl.textContent = '';
+  }
+  document.getElementById('errorPanel').style.display = 'block';
+  document.getElementById('status').textContent = '';
+  // Hide stale results on failure to avoid confusion
+  ['timingCard', 'layerCard', 'typeCard', 'depCard', 'warnCard'].forEach(id => document.getElementById(id).style.display = 'none');
+}
+
+function hideError() {
+  document.getElementById('errorPanel').style.display = 'none';
+  document.getElementById('warnCard').style.display = 'none';
+}
+
+function render(d) {
+  hideError();
+  renderWarnings(d.warnings);
+  renderIssues(d);
+  document.getElementById('timingCard').style.display = 'block';
+  document.getElementById('typeCount').textContent = d.typeCount;
+  document.getElementById('seqMs').textContent = d.sequentialMs;
+  document.getElementById('conMs').textContent = d.concurrentMs;
+  const speedup = d.concurrentMs > 0 ? (d.sequentialMs / d.concurrentMs).toFixed(2) + 'x' : '-';
+  document.getElementById('speedup').textContent = speedup;
+  document.getElementById('threadsUsed').textContent = d.threadsUsed;
+  document.getElementById('totalMs').textContent = d.totalMs;
+
+  const layersEl = document.getElementById('layers');
+  const layerEntries = Object.entries(d.layers || {});
+  if (layerEntries.length === 0) {
+    layersEl.innerHTML = '<span class="empty">(none)</span>';
+  } else {
+    layersEl.innerHTML = layerEntries.map(([layer, names]) =>
+      '<div><b>' + layer + '</b> (' + names.length + '): ' +
+      names.map(n => '<span class="badge">' + esc(n.split('.').pop()) + '</span>').join('') +
+      '</div>').join('');
+  }
+  document.getElementById('layerCard').style.display = 'block';
+
+  document.getElementById('typeRows').innerHTML = (d.types || []).map(t =>
+    '<tr><td>' + esc(t.name) + (t.test ? ' <span class="badge test">test</span>' : '') +
+    '</td><td>' + t.kind + '</td><td>' + t.methods + '</td><td>' + t.fields + '</td></tr>').join('');
+  document.getElementById('typeCard').style.display = 'block';
+
+  const depsEl = document.getElementById('deps');
+  const depEntries = Object.entries(d.internalDeps || {});
+  if (depEntries.length === 0) {
+    depsEl.innerHTML = '<span class="empty">(no internal dependencies)</span>';
+  } else {
+    depsEl.innerHTML = depEntries.map(([from, to]) =>
+      '<div><b>' + esc(from.split('.').pop()) + '</b> → ' +
+      to.map(t => esc(t.split('.').pop())).join(', ') + '</div>').join('');
+  }
+  document.getElementById('depCard').style.display = 'block';
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+/* ---------- Directory browser ---------- */
+let browseCurrent = '';
+
+function openBrowser() {
+  document.getElementById('browseMask').classList.add('open');
+  loadBrowse(''); // start from the user home directory
+}
+
+function closeBrowser() {
+  document.getElementById('browseMask').classList.remove('open');
+}
+
+async function loadBrowse(path) {
+  const list = document.getElementById('browseList');
+  list.innerHTML = '<li><span class="name">Loading…</span></li>';
+  try {
+    const resp = await fetch('/api/browse?path=' + encodeURIComponent(path));
+    const data = await resp.json();
+    if (!resp.ok) {
+      list.innerHTML = '<li><span class="name">' + esc(data.error?.message || 'Load failed') + '</span></li>';
+      return;
+    }
+    browseCurrent = data.current;
+    renderBrowse(data);
+  } catch (e) {
+    list.innerHTML = '<li><span class="name">Request failed: ' + esc(e.message) + '</span></li>';
+  }
+}
+
+function renderBrowse(data) {
+  // Breadcrumb: current path + go up one level
+  const crumbs = document.getElementById('browseCrumbs');
+  crumbs.innerHTML = '';
+  if (data.parent) {
+    const up = document.createElement('button');
+    up.textContent = '⬆ Parent';
+    up.onclick = () => loadBrowse(data.parent);
+    crumbs.appendChild(up);
+  }
+  const cur = document.createElement('span');
+  cur.textContent = ' ' + data.current;
+  crumbs.appendChild(cur);
+
+  const list = document.getElementById('browseList');
+  list.innerHTML = '';
+  const dirs = data.directories || [];
+  if (dirs.length === 0) {
+    list.innerHTML = '<li><span class="name">(no subdirectories)</span></li>';
+  }
+  for (const d of dirs) {
+    const li = document.createElement('li');
+    if (d.project) li.className = 'project';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = (d.project ? '📦 ' : '📁 ') + d.name;
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = d.project ? 'Maven/Gradle project' : '';
+    if (d.javaCount > 0) meta.textContent = (meta.textContent ? meta.textContent + ' · ' : '') + d.javaCount + ' .java';
+    li.appendChild(name);
+    li.appendChild(meta);
+    li.onclick = () => loadBrowse(d.path);            // click: enter
+    li.ondblclick = () => pickPath(d.path);            // double-click: select
+    list.appendChild(li);
+  }
+}
+
+function pickPath(p) {
+  document.getElementById('path').value = p;
+  closeBrowser();
+}
+
+function chooseCurrent() {
+  if (browseCurrent) {
+    pickPath(browseCurrent);
+  }
+}
+
+document.getElementById('browseMask').addEventListener('click', (e) => {
+  if (e.target.id === 'browseMask') closeBrowser();
+});
+</script>
+</body>
+</html>
