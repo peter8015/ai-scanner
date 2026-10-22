@@ -116,12 +116,37 @@
     justify-content: space-between; align-items: center;
   }
   .modal footer .hint { color: #64748b; font-size: 12px; }
+  /* Top-level tabs: AI Scanner / Invoker */
+  .tabs { display: flex; gap: 18px; margin-bottom: 18px; border-bottom: 1px solid #334155; }
+  .tab {
+    background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    color: #94a3b8; font-size: 14px; font-weight: 600; padding: 10px 2px; cursor: pointer;
+  }
+  .tab:hover { color: #e2e8f0; filter: none; }
+  .tab.active { color: #7dd3fc; border-bottom-color: #38bdf8; }
+  .match-chip {
+    background: #0f172a; border: 1px solid #334155; color: #e2e8f0; font-size: 12px;
+    font-weight: 500; padding: 5px 10px; border-radius: 999px; margin: 0 6px 6px 0;
+  }
+  .match-chip .meta { color: #64748b; font-size: 11px; }
+  .match-chip.active { border-color: #38bdf8; color: #7dd3fc; }
+  .type-link {
+    background: none; border: none; color: #7dd3fc; padding: 0; font-size: 13px;
+    font-weight: 500; cursor: pointer;
+  }
+  .type-link:hover { text-decoration: underline; filter: none; }
 </style>
 </head>
 <body>
 <div class="container">
-  <h1>🔍 AIscanner <span style="font-size:12px;color:#64748b">Java source scanning · Spoon AST + concurrency benchmark</span></h1>
+  <h1>🔍 AIscanner <span style="font-size:12px;color:#64748b">Java source scanning · Spoon AST · invoker call graph</span></h1>
 
+  <nav class="tabs">
+    <button class="tab active" id="tab-scanner" onclick="showTab('scanner')">🔍 AI Scanner</button>
+    <button class="tab" id="tab-invoker" onclick="showTab('invoker')">🧭 Invoker</button>
+  </nav>
+
+  <section class="pane" id="pane-scanner">
   <div class="card">
     <label for="path">Scan path (project root; all .java files are scanned recursively)</label>
     <div class="path-row">
@@ -195,6 +220,68 @@
     <h2>Internal Dependencies</h2>
     <div id="deps" class="deps"></div>
   </div>
+  </section>
+
+  <section class="pane" id="pane-invoker" style="display:none">
+    <div class="card">
+      <label for="invPath">Project path (indexed once; later queries reuse the cached Spoon index)</label>
+      <div class="path-row">
+        <input type="text" id="invPath" placeholder="/Users/you/some/project">
+        <button class="browse-btn" onclick="openBrowser('invPath')">📁 Browse…</button>
+      </div>
+      <div class="row">
+        <div style="flex:1">
+          <label for="invQuery">Class name or file name — simple name, fully-qualified name, or X.java</label>
+          <input type="text" id="invQuery" placeholder="OrderService · app.OrderService · OrderService.java"
+                 onkeydown="if (event.key === 'Enter') doInvoke()">
+        </div>
+        <button id="invBtn" onclick="doInvoke()">Query</button>
+        <span id="invStatus" style="font-size:13px;color:#94a3b8"></span>
+      </div>
+      <div class="error-panel" id="invErrorPanel">
+        <div class="title">✖ Lookup failed <span class="code" id="invErrorCode"></span></div>
+        <div class="msg" id="invErrorMessage"></div>
+        <div class="cause" id="invErrorCause"></div>
+      </div>
+    </div>
+
+    <div class="card" id="invMatchCard" style="display:none">
+      <h2>Matched Types <span id="invMatchInfo"></span></h2>
+      <div id="invMatches"></div>
+    </div>
+
+    <div class="card" id="invDetailCard" style="display:none">
+      <h2 id="invDetailTitle"></h2>
+      <div id="invDetailMeta" class="deps" style="margin-bottom:14px"></div>
+
+      <h2 style="font-size:13px">Fields</h2>
+      <table>
+        <thead><tr><th>Name</th><th>Type</th><th>Annotations</th><th>Line</th></tr></thead>
+        <tbody id="invFieldRows"></tbody>
+      </table>
+
+      <h2 style="font-size:13px;margin-top:16px">Methods</h2>
+      <table>
+        <thead><tr><th>Signature</th><th>Returns</th><th>Calls</th><th>Annotations</th><th>Line</th></tr></thead>
+        <tbody id="invMethodRows"></tbody>
+      </table>
+
+      <h2 style="font-size:13px;margin-top:16px">Calls Out (this class → callees)</h2>
+      <table>
+        <thead><tr><th>From method</th><th>Callee</th><th>Kind</th><th>Line</th></tr></thead>
+        <tbody id="invOutRows"></tbody>
+      </table>
+
+      <h2 style="font-size:13px;margin-top:16px">Called By (callers → this class)</h2>
+      <table>
+        <thead><tr><th>Caller</th><th>Target method</th><th>Kind</th><th>Line</th></tr></thead>
+        <tbody id="invByRows"></tbody>
+      </table>
+
+      <h2 style="font-size:13px;margin-top:16px">Referenced Types (fields, parameters, generics)</h2>
+      <div id="invRefs" class="deps"></div>
+    </div>
+  </section>
 </div>
 
 <!-- Directory browser modal -->
@@ -368,8 +455,10 @@ function esc(s) {
 
 /* ---------- Directory browser ---------- */
 let browseCurrent = '';
+let browseTarget = 'path';
 
-function openBrowser() {
+function openBrowser(targetId) {
+  browseTarget = targetId || 'path';
   document.getElementById('browseMask').classList.add('open');
   loadBrowse(''); // start from the user home directory
 }
@@ -434,7 +523,7 @@ function renderBrowse(data) {
 }
 
 function pickPath(p) {
-  document.getElementById('path').value = p;
+  document.getElementById(browseTarget).value = p;
   closeBrowser();
 }
 
@@ -447,6 +536,176 @@ function chooseCurrent() {
 document.getElementById('browseMask').addEventListener('click', (e) => {
   if (e.target.id === 'browseMask') closeBrowser();
 });
+
+/* ---------- Top-level tabs ---------- */
+function showTab(name) {
+  for (const pane of ['scanner', 'invoker']) {
+    document.getElementById('pane-' + pane).style.display = pane === name ? 'block' : 'none';
+    const tab = document.getElementById('tab-' + pane);
+    tab.classList.toggle('active', pane === name);
+  }
+  if (name === 'invoker') {
+    const inv = document.getElementById('invPath');
+    if (!inv.value.trim()) inv.value = document.getElementById('path').value.trim();
+  }
+}
+
+/* ---------- Invoker: lookup a type by class/file name and its call relations ---------- */
+let invMatches = [];
+
+async function doInvoke() {
+  const btn = document.getElementById('invBtn');
+  const status = document.getElementById('invStatus');
+  const path = document.getElementById('invPath').value.trim();
+  const query = document.getElementById('invQuery').value.trim();
+
+  hideInvError();
+  if (!query) {
+    showInvError({ code: 'QUERY_EMPTY', message: 'Enter a class name (OrderService) or a file name (OrderService.java)' });
+    return;
+  }
+  btn.disabled = true;
+  status.textContent = 'Indexing project and querying…';
+
+  try {
+    const resp = await fetch('/api/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'path=' + encodeURIComponent(path) + '&query=' + encodeURIComponent(query)
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      showInvError(data.error || { code: 'HTTP_' + resp.status, message: 'Request failed, HTTP status ' + resp.status });
+      status.textContent = '';
+      return;
+    }
+    renderInvoke(data);
+    status.textContent = 'Done';
+  } catch (e) {
+    showInvError({ code: 'NETWORK_ERROR', message: 'Cannot reach the server: ' + e.message + ' (is ScanServer running?)' });
+    status.textContent = '';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function showInvError(err) {
+  document.getElementById('invErrorCode').textContent = err.code || 'UNKNOWN';
+  document.getElementById('invErrorMessage').textContent = err.message || err.label || String(err);
+  document.getElementById('invErrorCause').textContent = err.causeType
+    ? 'Underlying exception: ' + err.causeType + (err.causeMessage ? ' — ' + err.causeMessage : '') : '';
+  document.getElementById('invErrorPanel').style.display = 'block';
+  document.getElementById('invMatchCard').style.display = 'none';
+  document.getElementById('invDetailCard').style.display = 'none';
+}
+
+function hideInvError() {
+  document.getElementById('invErrorPanel').style.display = 'none';
+}
+
+function renderInvoke(d) {
+  hideInvError();
+  invMatches = d.matches || [];
+  document.getElementById('invMatchCard').style.display = 'block';
+  document.getElementById('invMatchInfo').innerHTML =
+    '<span class="badge">' + invMatches.length + ' match(es) · ' + d.typeCount + ' types indexed · ' +
+    (d.cached ? 'index cached · built in ' + d.indexMs + ' ms' : 'index built in ' + d.indexMs + ' ms') +
+    ' · query ' + d.queryMs + ' ms</span>';
+
+  const wrap = document.getElementById('invMatches');
+  if (invMatches.length === 0) {
+    wrap.innerHTML = '<span class="empty">Nothing matches “' + esc(d.query) +
+      '”. Try a simple class name or a file name (X.java).</span>';
+    document.getElementById('invDetailCard').style.display = 'none';
+    return;
+  }
+  wrap.innerHTML = invMatches.map((m, i) =>
+    '<button class="match-chip" onclick="selectMatch(' + i + ')">' + esc(m.simpleName) +
+    ' <span class="meta">' + esc(m.matchKind) + ' · ' + esc(m.layer) + ' · ' + esc(m.kind) + '</span></button>').join('');
+  selectMatch(0);
+}
+
+function selectMatch(i) {
+  const match = invMatches[i];
+  if (!match) return;
+  document.querySelectorAll('.match-chip').forEach((el, idx) => el.classList.toggle('active', idx === i));
+  renderInvokeDetail(match);
+}
+
+function renderInvokeDetail(m) {
+  document.getElementById('invDetailCard').style.display = 'block';
+  document.getElementById('invDetailTitle').innerHTML = '📦 ' + esc(m.name) +
+    ' <span class="badge">' + esc(m.kind) + '</span>' +
+    '<span class="badge">' + esc(m.layer) + '</span>' +
+    (m.test ? '<span class="badge test">test</span>' : '');
+
+  const meta = ['<div><b>File</b> ' + esc(m.file || '(no source position)') + '</div>'];
+  meta.push('<div><b>Matched by</b> ' + esc(m.matchKind) + '</div>');
+  if (m.extends) meta.push('<div><b>Extends</b> ' + typeLink(m.extends) + '</div>');
+  if (m.implements && m.implements.length) {
+    meta.push('<div><b>Implements</b> ' + m.implements.map(typeLink).join(', ') + '</div>');
+  }
+  if (m.annotations && m.annotations.length) {
+    meta.push('<div><b>Annotations</b> ' + badges(m.annotations) + '</div>');
+  }
+  document.getElementById('invDetailMeta').innerHTML = meta.join('');
+
+  document.getElementById('invFieldRows').innerHTML = (m.fields || []).length
+    ? m.fields.map(f => '<tr><td>' + esc(f.name) + '</td><td>' + typeLink(f.type) + '</td>' +
+        '<td>' + badges(f.annotations) + '</td><td class="issue-loc">' + f.line + '</td></tr>').join('')
+    : '<tr><td colspan="4" class="empty">(no fields declared)</td></tr>';
+
+  document.getElementById('invMethodRows').innerHTML = (m.methods || []).length
+    ? m.methods.map(x => '<tr><td>' + esc(shortMethod(x.signature)) +
+        (x.declared ? '' : ' <span class="badge">inherited</span>') + '</td>' +
+        '<td>' + typeLink(x.returnType) + '</td><td>' + (x.calls || 0) + '</td>' +
+        '<td>' + badges(x.annotations) + '</td><td class="issue-loc">' + x.line + '</td></tr>').join('')
+    : '<tr><td colspan="5" class="empty">(no methods)</td></tr>';
+
+  document.getElementById('invOutRows').innerHTML = (m.callsOut || []).length
+    ? m.callsOut.map(e => '<tr><td class="issue-loc">' + esc(shortMethod(e.fromMethod)) + '</td>' +
+        '<td>' + typeLink(e.to) + ' <span class="issue-loc">' + esc(shortMethod(e.toMethod)) + '</span></td>' +
+        '<td><span class="badge">' + esc(e.kind) + '</span></td><td class="issue-loc">' + e.line + '</td></tr>').join('')
+    : '<tr><td colspan="4" class="empty">(this class calls no other project type)</td></tr>';
+
+  document.getElementById('invByRows').innerHTML = (m.calledBy || []).length
+    ? m.calledBy.map(e => '<tr><td>' + typeLink(e.from) + ' <span class="issue-loc">' +
+        esc(shortMethod(e.fromMethod)) + '</span></td>' +
+        '<td class="issue-loc">' + esc(shortMethod(e.toMethod)) + '</td>' +
+        '<td><span class="badge">' + esc(e.kind) + '</span></td><td class="issue-loc">' + e.line + '</td></tr>').join('')
+    : '<tr><td colspan="4" class="empty">(nothing in this project calls this class)</td></tr>';
+
+  document.getElementById('invRefs').innerHTML = (m.references || []).length
+    ? m.references.map(typeLink).join(' ') : '<span class="empty">(none)</span>';
+}
+
+/** Clickable type name: runs a new lookup for that fully-qualified name. */
+function typeLink(qualified) {
+  const q = String(qualified || '');
+  if (!q) return '<span class="empty">-</span>';
+  return '<button class="type-link" title="' + esc(q) + '" onclick="queryType(\'' + esc(q) + '\')">' +
+    esc(q.split('.').pop()) + '</button>';
+}
+
+function queryType(qualified) {
+  document.getElementById('invQuery').value = qualified;
+  doInvoke();
+}
+
+function badges(list) {
+  const items = (list || []).map(a => '<span class="badge">' + esc(String(a).split('.').pop()) + '</span>');
+  return items.length ? items.join('') : '<span class="empty">-</span>';
+}
+
+/** "find(java.lang.String, int)" -> "find(String, int)" */
+function shortMethod(signature) {
+  const sig = String(signature || '');
+  const match = /^([^(]+)\(([^)]*)\)$/.exec(sig);
+  if (!match) return sig;
+  const params = match[2].split(',').map(p => p.trim()).filter(Boolean)
+    .map(p => p.replace(/^.*\./, '')).join(', ');
+  return match[1] + '(' + params + ')';
+}
 </script>
 </body>
 </html>

@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -43,10 +44,19 @@ public class ScanServer {
 
     public static final int DEFAULT_PORT = 8080;
 
+    /** Maximum number of cached project indexes (one per distinct path); the cache is cleared beyond it. */
+    private static final int MAX_CACHED_INDEXES = 8;
+
     private final int port;
     private HttpServer server;
     private final FileClassifier classifier = new FileClassifier();
     private final RuleEngine ruleEngine = new RuleEngine();
+
+    /** Spoon indexes for the invoker tab, keyed by absolute project path and validated by fingerprint. */
+    private final Map<String, CachedIndex> indexCache = new ConcurrentHashMap<>();
+
+    private record CachedIndex(long fingerprint, Invoker.Index index) {
+    }
 
     public ScanServer(int port) {
         this.port = port;
@@ -64,6 +74,7 @@ public class ScanServer {
         server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/", this::handleIndex);
         server.createContext("/api/scan", this::handleScan);
+        server.createContext("/api/invoke", this::handleInvoke);
         server.createContext("/api/browse", this::handleBrowse);
         // Separate thread pool for pages/static resources so slow scans do not block the UI
         ExecutorService uiPool = Executors.newFixedThreadPool(4);
@@ -107,32 +118,8 @@ public class ScanServer {
             int threads = parseInt(form.get("threads"), 0);
 
             // ---- Pre-checks: a specific reason for each failure ----
-            if (pathStr.isEmpty()) {
-                throw new ScanException(ScanException.ErrorCode.PATH_EMPTY,
-                        "Request parameter path is empty; enter the project path to scan");
-            }
-            Path path = Path.of(pathStr);
-            if (!Files.exists(path)) {
-                throw new ScanException(ScanException.ErrorCode.PATH_NOT_FOUND,
-                        "Path does not exist: " + path.toAbsolutePath()
-                                + " (check the spelling; the current working directory is "
-                                + Path.of("").toAbsolutePath() + ")");
-            }
-            if (!Files.isDirectory(path)) {
-                throw new ScanException(ScanException.ErrorCode.PATH_NOT_DIRECTORY,
-                        "Path is not a directory: " + path.toAbsolutePath()
-                                + " (pass the project root directory, not a file)");
-            }
-            if (!Files.isReadable(path)) {
-                throw new ScanException(ScanException.ErrorCode.PATH_NOT_READABLE,
-                        "No read permission for the directory: " + path.toAbsolutePath());
-            }
+            Path path = validateProjectPath(pathStr);
             int javaFileCount = countJavaFiles(path);
-            if (javaFileCount == 0) {
-                throw new ScanException(ScanException.ErrorCode.NO_JAVA_FILES,
-                        "No .java files found under: " + path.toAbsolutePath()
-                                + " (the whole tree was scanned; pass the source root if sources live elsewhere)");
-            }
 
             long start = System.nanoTime();
             List<CtType<?>> types;
@@ -177,6 +164,98 @@ public class ScanServer {
         } catch (Exception e) {
             // Catch-all: any unexpected exception is returned as structured JSON instead of dropping the connection
             System.err.println("[Internal error] " + e);
+            sendJson(exchange, 500, "{\"error\":{\"code\":\"INTERNAL_ERROR\","
+                    + "\"label\":\"Internal error\",\"message\":\""
+                    + jsonEscape(String.valueOf(e.getMessage())) + "\","
+                    + "\"type\":\"" + e.getClass().getSimpleName() + "\"}}");
+        }
+    }
+
+    /**
+     * Validates the project path for a scan or an invoker lookup and returns it.
+     * Each failure carries its own error code so the page can explain the reason.
+     */
+    private Path validateProjectPath(String pathStr) throws IOException {
+        if (pathStr.isEmpty()) {
+            throw new ScanException(ScanException.ErrorCode.PATH_EMPTY,
+                    "Request parameter path is empty; enter the project path to scan");
+        }
+        Path path = Path.of(pathStr);
+        if (!Files.exists(path)) {
+            throw new ScanException(ScanException.ErrorCode.PATH_NOT_FOUND,
+                    "Path does not exist: " + path.toAbsolutePath()
+                            + " (check the spelling; the current working directory is "
+                            + Path.of("").toAbsolutePath() + ")");
+        }
+        if (!Files.isDirectory(path)) {
+            throw new ScanException(ScanException.ErrorCode.PATH_NOT_DIRECTORY,
+                    "Path is not a directory: " + path.toAbsolutePath()
+                            + " (pass the project root directory, not a file)");
+        }
+        if (!Files.isReadable(path)) {
+            throw new ScanException(ScanException.ErrorCode.PATH_NOT_READABLE,
+                    "No read permission for the directory: " + path.toAbsolutePath());
+        }
+        if (countJavaFiles(path) == 0) {
+            throw new ScanException(ScanException.ErrorCode.NO_JAVA_FILES,
+                    "No .java files found under: " + path.toAbsolutePath()
+                            + " (the whole tree was scanned; pass the source root if sources live elsewhere)");
+        }
+        return path;
+    }
+
+    /**
+     * POST /api/invoke — looks up a type by class name or file name in the Spoon
+     * index of a project and returns its structure plus call relations.
+     * The parsed index is cached per path and rebuilt when files change.
+     */
+    private void handleInvoke(HttpExchange exchange) throws IOException {
+        try {
+            if (!"POST".equals(exchange.getRequestMethod())) {
+                sendText(exchange, 405, "Method Not Allowed");
+                return;
+            }
+            Map<String, String> form = parseForm(readBody(exchange));
+            String pathStr = form.getOrDefault("path", "").trim();
+            String query = form.getOrDefault("query", "").trim();
+
+            Path path = validateProjectPath(pathStr);
+            if (query.isEmpty()) {
+                throw new ScanException(ScanException.ErrorCode.QUERY_EMPTY,
+                        "Query is empty; enter a class name (OrderService) or a file name (OrderService.java)");
+            }
+
+            long start = System.nanoTime();
+            Invoker invoker = new Invoker();
+            String cacheKey = path.toAbsolutePath().normalize().toString();
+            long fingerprint = Invoker.fingerprint(path);
+            CachedIndex cached = indexCache.get(cacheKey);
+            boolean cacheHit = cached != null && cached.fingerprint() == fingerprint;
+
+            Invoker.Index index;
+            if (cacheHit) {
+                index = cached.index();
+            } else {
+                index = invoker.build(path);
+                if (indexCache.size() >= MAX_CACHED_INDEXES) {
+                    indexCache.clear();
+                }
+                indexCache.put(cacheKey, new CachedIndex(fingerprint, index));
+            }
+
+            List<Invoker.Match> matches = invoker.find(index, query);
+            List<Invoker.Details> details = new ArrayList<>();
+            for (Invoker.Match match : matches) {
+                details.add(invoker.describe(index, match));
+            }
+            long queryMs = (System.nanoTime() - start) / 1_000_000;
+
+            sendJson(exchange, 200, buildInvokeResult(pathStr, query, index, details, cacheHit, queryMs));
+        } catch (ScanException e) {
+            System.err.println("[Invoke failed] " + e.getCode() + ": " + e.getMessage());
+            sendJson(exchange, 400, buildErrorJson(e));
+        } catch (Exception e) {
+            System.err.println("[Invoke internal error] " + e);
             sendJson(exchange, 500, "{\"error\":{\"code\":\"INTERNAL_ERROR\","
                     + "\"label\":\"Internal error\",\"message\":\""
                     + jsonEscape(String.valueOf(e.getMessage())) + "\","
@@ -436,6 +515,94 @@ public class ScanServer {
 
         sb.append("}");
         return sb.toString();
+    }
+
+    /** Builds the invoker JSON: index/query timings plus one detail object per matched type. */
+    private static String buildInvokeResult(String path, String query, Invoker.Index index,
+                                            List<Invoker.Details> details, boolean cacheHit, long queryMs) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"path\": \"").append(jsonEscape(path)).append("\", ");
+        sb.append("\"query\": \"").append(jsonEscape(query)).append("\", ");
+        sb.append("\"typeCount\": ").append(index.getTypes().size()).append(", ");
+        sb.append("\"indexMs\": ").append(index.getBuildMs()).append(", ");
+        sb.append("\"queryMs\": ").append(queryMs).append(", ");
+        sb.append("\"cached\": ").append(cacheHit).append(", ");
+        sb.append("\"matchCount\": ").append(details.size()).append(", ");
+        sb.append("\"warnings\": ").append(jsonStringArray(index.getWarnings())).append(", ");
+        sb.append("\"matches\": [");
+        List<String> matchJsons = new ArrayList<>();
+        for (Invoker.Details detail : details) {
+            matchJsons.add(buildMatchedTypeJson(detail));
+        }
+        sb.append(String.join(", ", matchJsons));
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    /** Builds one matched type: identity, structure, calls out, callers, references. */
+    private static String buildMatchedTypeJson(Invoker.Details detail) {
+        StringBuilder t = new StringBuilder();
+        t.append("{\"name\": \"").append(jsonEscape(detail.name)).append("\", ");
+        t.append("\"simpleName\": \"").append(jsonEscape(simpleNameOf(detail.name))).append("\", ");
+        t.append("\"kind\": \"").append(jsonEscape(detail.kind)).append("\", ");
+        t.append("\"layer\": \"").append(jsonEscape(detail.layer)).append("\", ");
+        t.append("\"test\": ").append(detail.test).append(", ");
+        t.append("\"file\": \"").append(jsonEscape(detail.file)).append("\", ");
+        t.append("\"matchKind\": \"").append(jsonEscape(detail.matchKind)).append("\", ");
+        t.append("\"annotations\": ").append(jsonStringArray(detail.annotations)).append(", ");
+        t.append("\"extends\": \"").append(jsonEscape(detail.superClass)).append("\", ");
+        t.append("\"implements\": ").append(jsonStringArray(detail.interfaces)).append(", ");
+
+        List<String> fields = new ArrayList<>();
+        for (Invoker.FieldInfo field : detail.fields) {
+            fields.add("{\"name\": \"" + jsonEscape(field.name())
+                    + "\", \"type\": \"" + jsonEscape(field.type())
+                    + "\", \"line\": " + field.line()
+                    + ", \"annotations\": " + jsonStringArray(field.annotations()) + "}");
+        }
+        t.append("\"fields\": [").append(String.join(", ", fields)).append("], ");
+
+        List<String> methods = new ArrayList<>();
+        for (Invoker.MethodInfo method : detail.methods) {
+            methods.add("{\"signature\": \"" + jsonEscape(method.signature())
+                    + "\", \"name\": \"" + jsonEscape(method.name())
+                    + "\", \"returnType\": \"" + jsonEscape(method.returnType())
+                    + "\", \"line\": " + method.line()
+                    + ", \"declared\": " + method.declared()
+                    + ", \"calls\": " + method.calls()
+                    + ", \"annotations\": " + jsonStringArray(method.annotations()) + "}");
+        }
+        t.append("\"methods\": [").append(String.join(", ", methods)).append("], ");
+
+        t.append("\"callsOut\": ").append(buildCallEdgesJson(detail.callsOut)).append(", ");
+        t.append("\"calledBy\": ").append(buildCallEdgesJson(detail.calledBy)).append(", ");
+        t.append("\"references\": ").append(jsonStringArray(detail.references));
+        t.append("}");
+        return t.toString();
+    }
+
+    /** Builds a call-edge array; both directions share the same shape (from/to). */
+    private static String buildCallEdgesJson(List<Invoker.Edge> edges) {
+        List<String> items = new ArrayList<>();
+        for (Invoker.Edge edge : edges) {
+            items.add("{\"from\": \"" + jsonEscape(edge.fromType())
+                    + "\", \"fromMethod\": \"" + jsonEscape(edge.fromMethod())
+                    + "\", \"to\": \"" + jsonEscape(edge.toType())
+                    + "\", \"toMethod\": \"" + jsonEscape(edge.toMethod())
+                    + "\", \"kind\": \"" + jsonEscape(edge.kind())
+                    + "\", \"line\": " + edge.line() + "}");
+        }
+        return "[" + String.join(", ", items) + "]";
+    }
+
+    private static String simpleNameOf(String qualifiedName) {
+        int idx = qualifiedName.lastIndexOf('.');
+        return idx < 0 ? qualifiedName : qualifiedName.substring(idx + 1);
+    }
+
+    private static String jsonStringArray(List<String> values) {
+        return "[" + values.stream().map(value -> "\"" + jsonEscape(value) + "\"")
+                .collect(java.util.stream.Collectors.joining(", ")) + "]";
     }
 
     /** Resolves the concurrent-scan thread count (mirrors JavaFileReader logic). */

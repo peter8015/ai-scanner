@@ -183,10 +183,10 @@ public class JavaFileReader {
     }
 
     /**
-     * Lists .java files to scan under a directory: recursive walk excluding
-     * build/target/.git and other excluded directories.
+     * Lists the .java files a scan would parse under a directory: recursive walk
+     * excluding build/target/.git and other excluded directories.
      */
-    private static List<Path> listJavaFiles(Path directory) throws IOException {
+    public static List<Path> listJavaFiles(Path directory) throws IOException {
         try (Stream<Path> walk = Files.walk(directory)) {
             return walk
                     .filter(Files::isRegularFile)

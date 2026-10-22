@@ -22,6 +22,7 @@ public class ScanException extends RuntimeException {
         PATH_NOT_DIRECTORY("Path is not a directory"),
         PATH_NOT_READABLE("No read permission for the path"),
         NO_JAVA_FILES("No .java files in the directory"),
+        QUERY_EMPTY("Query is empty"),
         PARSE_ERROR("Parsing failed"),
         INTERNAL_ERROR("Internal error");
 
